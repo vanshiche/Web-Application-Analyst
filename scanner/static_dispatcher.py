@@ -65,6 +65,21 @@ def normalize_type(vtype: str) -> str:
 def _normalize_file_path(fp: str, project_path: str) -> str:
     if not fp:
         return fp
+    
+    # Normalize slashes first
+    fp_norm = fp.replace("\\", "/")
+    pp_norm = project_path.replace("\\", "/")
+    
+    # Check if fp_norm is under project_path (handling Windows drive prefix case-insensitively)
+    fp_lower = fp_norm.lower()
+    pp_lower = pp_norm.lower()
+    
+    if fp_lower.startswith(pp_lower):
+        rel = fp_norm[len(pp_norm):]
+        if rel.startswith("/"):
+            rel = rel[1:]
+        return rel
+        
     p = Path(fp)
     base = Path(project_path)
     try:
@@ -73,7 +88,7 @@ def _normalize_file_path(fp: str, project_path: str) -> str:
             return str(p.relative_to(base)).replace("\\", "/")
     except Exception:
         pass
-    return str(p).replace("\\", "/")
+    return fp_norm
 
 
 def _normalize_confidence(c: str) -> str:
