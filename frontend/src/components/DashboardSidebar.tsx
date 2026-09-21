@@ -1,12 +1,14 @@
 import { Link, useNavigate } from 'react-router-dom'
 import {
     ArrowLeft, FileStack, ShieldAlert, GitBranch, Biohazard, Settings2,
-    LayoutDashboard, History, Network,
+    LayoutDashboard, History, Network, DollarSign, Bot,
 } from 'lucide-react'
 import HighContrastToggle from './HighContrastToggle'
 
 export type DashboardNavId =
     | 'dashboard'
+    | 'security-debt'
+    | 'dual-ai-remediation'
     | 'vulnerabilities'
     | 'process-graph'
     | 'malicious'
@@ -18,6 +20,8 @@ export type DashboardNavId =
 
 const NAV: { id: DashboardNavId; label: string; icon: typeof LayoutDashboard }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'security-debt', label: 'Security Debt & ROI', icon: DollarSign },
+    { id: 'dual-ai-remediation', label: 'Dual-AI Remediation', icon: Bot },
     { id: 'vulnerabilities', label: 'Vulnerabilities', icon: ShieldAlert },
     { id: 'process-graph', label: 'Process Graph', icon: GitBranch },
     { id: 'malicious', label: 'Malicious Analysis', icon: Biohazard },
@@ -41,6 +45,8 @@ export default function DashboardSidebar({ scanId, active, noScanContext }: Prop
     function hrefFor(item: (typeof NAV)[0]): string {
         if (item.id === 'scan-history') return '/scan-history'
         if (noScanContext) return '/scan'
+        if (item.id === 'security-debt') return `${base}/security-debt`
+        if (item.id === 'dual-ai-remediation') return `${base}/dual-ai-remediation`
         if (item.id === 'vulnerabilities') return `${base}/vulnerabilities`
         if (item.id === 'process-graph') return `${base}/process-graph`
         if (item.id === 'malicious') return `${base}/malicious`

@@ -235,6 +235,7 @@ class STGBuilder:
     def _build_data_flow_edges(self, nodes: List[STGNode]) -> List[Dict[str, Any]]:
         """Build data flow edges between STG nodes"""
         edges = []
+        GENERIC_CATEGORIES = {"memory", "response"}
         
         for i, node1 in enumerate(nodes):
             for j, node2 in enumerate(nodes):
@@ -244,22 +245,30 @@ class STGBuilder:
                 # Check for data flow dependency
                 data_flow = False
                 tainted = False
+                shared_vars = set(node1.variables_modified) & set(node2.variables_accessed)
                 
-                # Variable flow: node1 modifies variables that node2 accesses
-                for var in node1.variables_modified:
-                    if var in node2.variables_accessed:
-                        data_flow = True
-                        if "user_input" in node1.data_sources:
-                            tainted = True
-                        break
-                
-                # Source-sink matching
-                for sink in node1.exit_points:
-                    if sink in node2.data_sources:
-                        data_flow = True
-                        if "user_input" in node1.data_sources:
-                            tainted = True
-                        break
+                # 1. Variable flow: node1 modifies variables that node2 accesses
+                if shared_vars:
+                    data_flow = True
+                    if "user_input" in node1.data_sources or "user_input" in node1.entry_points:
+                        tainted = True
+                else:
+                    # 2. Specific source-sink channel matching (must NOT be generic memory/response)
+                    # For cross-file matching, require specific security-relevant channels (e.g., user_input -> network/db/file_system)
+                    for sink in node1.exit_points:
+                        if sink in GENERIC_CATEGORIES:
+                            continue
+                        for src in node2.data_sources:
+                            if src in GENERIC_CATEGORIES:
+                                continue
+                            # Same file OR specific channel transfer (user_input -> sink)
+                            if node1.file == node2.file or (sink == src and sink in {"file_system", "network", "database"}):
+                                data_flow = True
+                                if "user_input" in node1.data_sources or src == "user_input":
+                                    tainted = True
+                                break
+                        if data_flow:
+                            break
                 
                 if data_flow:
                     edges.append({
@@ -267,7 +276,7 @@ class STGBuilder:
                         "to": node2.id,
                         "type": "data_flow",
                         "tainted": tainted,
-                        "variables": list(set(node1.variables_modified) & set(node2.variables_accessed))
+                        "variables": list(shared_vars)
                     })
         
         return edges

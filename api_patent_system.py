@@ -237,10 +237,10 @@ def validate_patent_claims():
         # Validate patent claim
         validation_results = {
             'claim_id': claim_id,
-            'technical_novelty': self._assess_technical_novelty(claim_text, technical_details),
-            'non_obviousness': self._assess_non_obviousness(claim_text, technical_details),
-            'industrial_applicability': self._assess_industrial_applicability(technical_details),
-            'enablement': self._assess_enablement(technical_details),
+            'technical_novelty': _assess_technical_novelty(claim_text, technical_details),
+            'non_obviousness': _assess_non_obviousness(claim_text, technical_details),
+            'industrial_applicability': _assess_industrial_applicability(technical_details),
+            'enablement': _assess_enablement(technical_details),
             'patentability_score': 0,
             'recommendation': ''
         }
@@ -252,7 +252,7 @@ def validate_patent_claims():
             validation_results['industrial_applicability']['score'],
             validation_results['enablement']['score']
         ]
-        validation_results['patentability_score'] = sum(scores) / len(scores)
+        validation_results['patentability_score'] = int(sum(scores) / len(scores))
         
         # Generate recommendation
         if validation_results['patentability_score'] >= 80:
@@ -270,7 +270,7 @@ def validate_patent_claims():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-def _assess_technical_novelty(self, claim_text: str, technical_details: Dict) -> Dict:
+def _assess_technical_novelty(claim_text: str, technical_details: Dict) -> Dict:
     """Assess technical novelty of patent claim"""
     score = 50  # Base score
     
@@ -286,7 +286,7 @@ def _assess_technical_novelty(self, claim_text: str, technical_details: Dict) ->
     
     return {'score': min(100, score), 'assessment': 'High' if score >= 80 else 'Medium' if score >= 60 else 'Low'}
 
-def _assess_non_obviousness(self, claim_text: str, technical_details: Dict) -> Dict:
+def _assess_non_obviousness(claim_text: str, technical_details: Dict) -> Dict:
     """Assess non-obviousness of patent claim"""
     score = 50
     
@@ -304,7 +304,7 @@ def _assess_non_obviousness(self, claim_text: str, technical_details: Dict) -> D
     
     return {'score': min(100, score), 'assessment': 'High' if score >= 80 else 'Medium' if score >= 60 else 'Low'}
 
-def _assess_industrial_applicability(self, technical_details: Dict) -> Dict:
+def _assess_industrial_applicability(technical_details: Dict) -> Dict:
     """Assess industrial applicability"""
     score = 50
     
@@ -320,7 +320,7 @@ def _assess_industrial_applicability(self, technical_details: Dict) -> Dict:
     
     return {'score': min(100, score), 'assessment': 'High' if score >= 80 else 'Medium' if score >= 60 else 'Low'}
 
-def _assess_enablement(self, technical_details: Dict) -> Dict:
+def _assess_enablement(technical_details: Dict) -> Dict:
     """Assess enablement (detailed specifications)"""
     score = 50
     

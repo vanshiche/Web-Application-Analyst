@@ -15,6 +15,7 @@ Tables
 All foreign keys reference scans.id.
 """
 import datetime
+import json as _json
 from sqlalchemy import (
     Column, Integer, String, Float, DateTime,
     ForeignKey, Text, Boolean, UniqueConstraint,
@@ -37,6 +38,24 @@ class Scan(Base):
     risk_score      = Column(Integer,      nullable=True)
     risk_level      = Column(String(16),   nullable=True)
     created_at      = Column(DateTime,     default=datetime.datetime.utcnow)
+    # === CSAR / Exploit Chain columns (added for CSAR engine) ===
+    stg_graph_json      = Column(Text, nullable=True)   # JSON: Semantic Transaction Graph
+    ecg_graph_json      = Column(Text, nullable=True)   # JSON: Exploit Constraint Graph
+    exploit_chains_json = Column(Text, nullable=True)   # JSON: list of exploit chains
+    exploit_chain_score = Column(Integer, nullable=True, default=0)
+    eliminated_paths    = Column(Integer, nullable=True, default=0)
+    constraint_stats_json = Column(Text, nullable=True)  # JSON: constraint satisfaction stats
+    # Lightweight counts so to_dict() never parses the large blobs
+    stg_node_count      = Column(Integer, nullable=True, default=0)
+    stg_edge_count      = Column(Integer, nullable=True, default=0)
+    ecg_node_count      = Column(Integer, nullable=True, default=0)
+    ecg_edge_count      = Column(Integer, nullable=True, default=0)
+
+    # Security Debt Portfolio column
+    security_debt_json   = Column(Text, nullable=True)  # JSON: Security Debt & ROI Analysis
+    
+    # Dual-AI Remediation column
+    dual_ai_remediation_json = Column(Text, nullable=True)  # JSON: Dual-AI Remediation Analysis
 
     # Relationships
     languages = relationship("Language",  back_populates="scan", cascade="all, delete-orphan")
@@ -48,9 +67,29 @@ class Scan(Base):
     tamper_issues = relationship("TamperIssueRow", back_populates="scan", cascade="all, delete-orphan")
 
     def to_dict(self):
+        import json as _json
         # Reconstruct graph from stored edges (nodes derived)
         edges = [e.to_dict() for e in self.process_graph_edges]
         nodes = sorted({n for e in edges for n in (e["from"], e["to"]) if n})
+        def _load(col):
+            try: return _json.loads(col) if col else {}
+            except Exception: return {}
+        def _load_list(col):
+            try: return _json.loads(col) if col else []
+            except Exception: return []
+
+        # Use pre-computed integer counts — O(1), no blob parsing.
+        stg_summary = {
+            "total_nodes": self.stg_node_count or 0,
+            "total_edges": self.stg_edge_count or 0,
+        }
+        ecg_stats = {
+            "total_nodes": self.ecg_node_count or 0,
+            "total_edges": self.ecg_edge_count or 0,
+        }
+        chains = _load_list(self.exploit_chains_json)
+
+
         return {
             "id":               self.id,
             "project_path":     self.project_path,
@@ -68,6 +107,33 @@ class Scan(Base):
             "malicious_indicators": [m.to_dict() for m in self.malicious_indicators],
             "process_graph": {"nodes": nodes, "edges": edges},
             "tamperability": [t.to_dict() for t in self.tamper_issues],
+            # === CSAR summary (counts only — full graph is at /exploit-graph) ===
+            "exploit_chains":   chains,
+            "exploit_chain_score": self.exploit_chain_score or 0,
+            "eliminated_paths_count": self.eliminated_paths or 0,
+            "constraint_satisfaction_stats": _load(self.constraint_stats_json),
+            "stg_summary":      stg_summary,
+            "ecg_summary":      ecg_stats,
+            "security_debt_analysis": _load(self.security_debt_json),
+            "dual_ai_remediation_analysis": _load(self.dual_ai_remediation_json),
+        }
+
+    def to_graph_dict(self):
+        """Return full STG + ECG graph data for the exploit-graph endpoint."""
+        import json as _json
+        def _load(col):
+            try: return _json.loads(col) if col else {}
+            except Exception: return {}
+        def _load_list(col):
+            try: return _json.loads(col) if col else []
+            except Exception: return []
+        return {
+            "stg_graph":        _load(self.stg_graph_json),
+            "ecg_graph":        _load(self.ecg_graph_json),
+            "exploit_chains":   _load_list(self.exploit_chains_json),
+            "exploit_chain_score": self.exploit_chain_score or 0,
+            "eliminated_paths_count": self.eliminated_paths or 0,
+            "constraint_satisfaction_stats": _load(self.constraint_stats_json),
         }
 
 

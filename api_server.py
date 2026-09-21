@@ -31,6 +31,7 @@ from pathlib import Path
 
 from flask import Flask, request, jsonify, send_file, Response, stream_with_context
 from sqlalchemy import func, and_, or_
+from sqlalchemy.orm import selectinload
 from flask_cors import CORS
 
 # Make the scanner and database packages importable
@@ -56,6 +57,11 @@ from database import (
     ScanTelemetry,
 )
 from scanner.models import VulnerabilityFinding as VulnerabilityFindingModel
+
+
+def _utc_now() -> datetime.datetime:
+    """Return timezone-naive UTC datetime for SQLite/SQLAlchemy compatibility without deprecation warnings."""
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
 # ── Paths ─────────────────────────────────────────────────────
 REPORTS_DIR = Path(__file__).parent / "output" / "reports"
@@ -183,6 +189,20 @@ def _save_scan_to_db(model_dict: dict, scan_mode: str, *, scan_time_ms: float | 
             risk_score       = model_dict.get("overall_score"),
             risk_level       = model_dict.get("risk_level"),
             scan_time_ms     = float(scan_time_ms) if scan_time_ms is not None else None,
+            # === CSAR / Exploit Chain data ===
+            stg_graph_json      = json.dumps(model_dict.get("stg_graph") or {}, ensure_ascii=False),
+            ecg_graph_json      = json.dumps(model_dict.get("ecg_graph") or {}, ensure_ascii=False),
+            exploit_chains_json = json.dumps(model_dict.get("exploit_chains") or [], ensure_ascii=False),
+            exploit_chain_score = int(model_dict.get("exploit_chain_score") or 0),
+            eliminated_paths    = int(model_dict.get("eliminated_paths_count") or (model_dict.get("ecg_graph") or {}).get("statistics", {}).get("eliminated_paths", 0) or 0),
+            constraint_stats_json = json.dumps(model_dict.get("constraint_satisfaction_stats") or {}, ensure_ascii=False),
+            # Pre-computed counts — avoids parsing 37MB+ blobs in to_dict()
+            stg_node_count  = int((model_dict.get("stg_graph") or {}).get("summary", {}).get("total_nodes", 0) or 0),
+            stg_edge_count  = int((model_dict.get("stg_graph") or {}).get("summary", {}).get("total_edges", 0) or 0),
+            ecg_node_count  = int(len((model_dict.get("ecg_graph") or {}).get("nodes", []))),
+            ecg_edge_count  = int(len((model_dict.get("ecg_graph") or {}).get("edges", []))),
+            security_debt_json = json.dumps(model_dict.get("security_debt_analysis") or {}, ensure_ascii=False),
+            dual_ai_remediation_json = json.dumps(model_dict.get("dual_ai_remediation_analysis") or {}, ensure_ascii=False),
         )
         db.add(scan)
         db.flush()  # get scan.id before adding children
@@ -351,7 +371,7 @@ def _execute_scan_job(job_id: int) -> None:
             if j:
                 j.status = "completed"
                 j.result_scan_id = scan_id
-                j.completed_at = datetime.datetime.utcnow()
+                j.completed_at = _utc_now()
                 db.commit()
         finally:
             db.close()
@@ -366,7 +386,7 @@ def _fail_job(job_id: int, message: str) -> None:
         if j:
             j.status = "failed"
             j.error_message = message[:4000]
-            j.completed_at = datetime.datetime.utcnow()
+            j.completed_at = _utc_now()
             db.commit()
     finally:
         db.close()
@@ -387,7 +407,7 @@ def _worker_loop() -> None:
             if not job:
                 continue
             job.status = "running"
-            job.started_at = datetime.datetime.utcnow()
+            job.started_at = _utc_now()
             db.commit()
             jid = job.id
         except Exception:
@@ -408,7 +428,7 @@ def _start_background_worker() -> None:
 
 def _active_suppression_fingerprints(db, project_path: str) -> set[str]:
     """Active suppressions for project_path + global suppressions."""
-    now = datetime.datetime.utcnow()
+    now = _utc_now()
     rows = (
         db.query(VulnerabilitySuppression)
         .filter(
@@ -527,7 +547,7 @@ def _evaluate_policy(scan_dict: dict, diff: dict | None, profile: str = "default
                 "expected": 0,
             }
         )
-    if new_high_critical > int(cfg["max_new_high_or_critical"]):
+    if new_high_critical > cfg["max_new_high_or_critical"]:
         violations.append(
             {
                 "code": "NEW_HIGH_CRITICAL_THRESHOLD",
@@ -536,7 +556,7 @@ def _evaluate_policy(scan_dict: dict, diff: dict | None, profile: str = "default
                     f"limit is {cfg['max_new_high_or_critical']} for profile '{profile}'."
                 ),
                 "actual": new_high_critical,
-                "expected": int(cfg["max_new_high_or_critical"]),
+                "expected": cfg["max_new_high_or_critical"],
             }
         )
 
@@ -587,7 +607,7 @@ def _dispatch_integrations(scan_id: int, scan_mode: str, model_dict: dict) -> di
         "critical_count": len([v for v in model_dict.get("vulnerabilities", []) or [] if str(v.get("severity")) == "Critical"]),
         "high_count": len([v for v in model_dict.get("vulnerabilities", []) or [] if str(v.get("severity")) == "High"]),
         "scan_mode": scan_mode,
-        "timestamp": datetime.datetime.utcnow().isoformat() + "Z",
+        "timestamp": _utc_now().isoformat() + "Z",
     }
     payload = {"event": "scan.completed", "summary": summary}
 
@@ -624,19 +644,55 @@ def _scan_to_dict_with_suppressions(db, scan: Scan, include_suppressed: bool) ->
     }
     base["taint_paths"] = _derive_taint_paths_from_events(base)
     
-    # Add exploit chain analysis data (Patent Critical)
-    runtime_extras = base.get("runtime_extras", {}) or {}
+    # Enrich constraint satisfaction breakdown if not already present
+    cstats = base.get("constraint_satisfaction_stats", {}) or {}
+    if not cstats.get("data_flow_constraints_total") and getattr(scan, "ecg_graph_json", None):
+        try:
+            _ecg = json.loads(scan.ecg_graph_json) if scan.ecg_graph_json else {}
+            _matrix = _ecg.get("constraint_matrix", {})
+            if _matrix:
+                _tot = len(_matrix)
+                _df = sum(1 for v in _matrix.values() if v.get("data_flow_valid"))
+                _eo = sum(1 for v in _matrix.values() if v.get("execution_order_valid"))
+                _pr = sum(1 for v in _matrix.values() if v.get("privilege_valid"))
+                _elim = _ecg.get("statistics", {}).get("eliminated_paths", _tot)
+                cstats.update({
+                    "data_flow_constraints_satisfied": _df,
+                    "data_flow_constraints_total": _tot,
+                    "execution_order_constraints_satisfied": _eo,
+                    "execution_order_constraints_total": _tot,
+                    "privilege_constraints_satisfied": _pr,
+                    "privilege_constraints_total": _tot,
+                    "eliminated_paths_count": _elim,
+                    "total_paths_evaluated": _tot,
+                    "elimination_rate": _elim / _tot if _tot > 0 else 0,
+                })
+                base["constraint_satisfaction_stats"] = cstats
+                if not base.get("eliminated_paths_count"):
+                    base["eliminated_paths_count"] = _elim
+        except Exception:
+            pass
+
+    elim_paths = base.get("eliminated_paths_count", 0) or cstats.get("eliminated_paths_count", 0)
+    base["eliminated_paths_count"] = elim_paths
+
     base["exploit_chain_analysis"] = {
         "exploit_chains": base.get("exploit_chains", []),
-        "stg_graph": base.get("stg_graph", {}),
-        "ecg_graph": base.get("ecg_graph", {}),
+        "stg_summary": base.get("stg_summary", {}),
+        "ecg_summary": base.get("ecg_summary", {}),
         "statistics": {
-            "total_chains": runtime_extras.get("exploit_chain_count", 0),
-            "confirmed_chains": runtime_extras.get("confirmed_exploit_chains", 0),
-            "eliminated_paths": runtime_extras.get("eliminated_paths", 0),
-            "elimination_rate": runtime_extras.get("constraint_elimination_rate", 0),
-            "stg_nodes": base.get("stg_graph", {}).get("summary", {}).get("total_nodes", 0),
-            "ecg_edges": base.get("ecg_graph", {}).get("statistics", {}).get("total_edges", 0)
+            "total_chains": len(base.get("exploit_chains", [])),
+            "confirmed_chains": len([c for c in base.get("exploit_chains", []) if c.get("feasibility") == "confirmed"]),
+            "eliminated_paths": elim_paths,
+            "elimination_rate": cstats.get("elimination_rate", 0),
+            "stg_nodes": base.get("stg_summary", {}).get("total_nodes", 0),
+            "ecg_edges": base.get("ecg_summary", {}).get("total_edges", 0),
+            "data_flow_constraints_satisfied": cstats.get("data_flow_constraints_satisfied", 0),
+            "data_flow_constraints_total": cstats.get("data_flow_constraints_total", 0),
+            "execution_order_constraints_satisfied": cstats.get("execution_order_constraints_satisfied", 0),
+            "execution_order_constraints_total": cstats.get("execution_order_constraints_total", 0),
+            "privilege_constraints_satisfied": cstats.get("privilege_constraints_satisfied", 0),
+            "privilege_constraints_total": cstats.get("privilege_constraints_total", 0),
         },
         "risk_impact": {
             "exploit_chain_score": base.get("exploit_chain_score", 0),
@@ -646,6 +702,26 @@ def _scan_to_dict_with_suppressions(db, scan: Scan, include_suppressed: bool) ->
         }
     }
     
+    if not base.get("dual_ai_remediation_analysis") or not base.get("dual_ai_remediation_analysis").get("patches"):
+        try:
+            from scanner.dual_ai_remediation import analyze_dual_ai_remediation
+            from scanner.models import VulnerabilityFinding
+            findings = [
+                VulnerabilityFinding(
+                    file=v.get("file", ""),
+                    line=int(v.get("line", 1) or 1),
+                    type=v.get("type", "Unknown"),
+                    severity=v.get("severity", "Low"),
+                    code=v.get("code", ""),
+                    analyzer=v.get("analyzer", "python_ast"),
+                    rule_id=v.get("rule_id", "")
+                )
+                for v in base.get("vulnerabilities", [])
+            ]
+            base["dual_ai_remediation_analysis"] = analyze_dual_ai_remediation(findings, max_live_ai=0)
+        except Exception:
+            pass
+
     return base
 
 
@@ -871,7 +947,7 @@ def scan_dependencies_only():
         from scanner.models import ApplicationModel
         
         temp_model = ApplicationModel(project_path=project_path)
-        temp_model.dependency_vulnerabilities = dependency_vulns
+        temp_model.dependency_vulnerabilities = dependency_vulns  # type: ignore
         dependency_score = compute_dependency_score(temp_model)
         
         # Group by ecosystem for better visualization
@@ -1463,7 +1539,20 @@ def get_scan(scan_id: int):
     """
     db = SessionLocal()
     try:
-        scan = db.query(Scan).filter(Scan.id == scan_id).first()
+        scan = (
+            db.query(Scan)
+            .filter(Scan.id == scan_id)
+            .options(
+                selectinload(Scan.languages),
+                selectinload(Scan.files),
+                selectinload(Scan.vulnerabilities),
+                selectinload(Scan.process_events),
+                selectinload(Scan.malicious_indicators),
+                selectinload(Scan.process_graph_edges),
+                selectinload(Scan.tamper_issues),
+            )
+            .first()
+        )
         if not scan:
             return jsonify({"status": "error", "error": "Scan not found."}), 404
         include_suppressed = request.args.get("include_suppressed", "0") in ("1", "true", "yes")
@@ -1565,7 +1654,7 @@ def suppressions():
     try:
         if request.method == "GET":
             project_path = (request.args.get("project_path") or "").strip()
-            now = datetime.datetime.utcnow()
+            now = _utc_now()
             q = db.query(VulnerabilitySuppression)
             if project_path:
                 q = q.filter(
@@ -1686,7 +1775,7 @@ def export_scan(scan_id: int):
         policy_payload = _evaluate_policy(payload, diff_payload, profile="default")
         report = {
             "report_meta": {
-                "generated_at":  datetime.datetime.utcnow().isoformat() + "Z",
+                "generated_at":  _utc_now().isoformat() + "Z",
                 "scan_id":       scan.id,
                 "format_version": "1.0",
                 "tool":          "Application Security & Risk Analyzer",
@@ -1759,8 +1848,10 @@ def get_exploit_graph(scan_id: int):
         if not scan:
             return jsonify({"error": "Scan not found"}), 404
         
-        # Parse the model data using the scan's to_dict method
-        model_data = scan.to_dict()
+        # Use to_graph_dict() which loads the full STG/ECG JSON blobs.
+        # This is intentionally separated from to_dict() to keep the
+        # main /api/scans/<id> endpoint fast (no 37MB+ JSON parsing).
+        model_data = scan.to_graph_dict()
         
         # Extract STG graph data
         stg_graph = model_data.get("stg_graph", {})
@@ -1793,8 +1884,8 @@ def get_exploit_graph(scan_id: int):
                         "data": node_data
                     })
             
-            # Convert STG edges to graph format
-            for edge in stg_graph.get("edges", []):
+            # Convert STG edges to graph format (capped at 500 max for browser UI performance)
+            for edge in stg_graph.get("edges", [])[:500]:
                 stg_edges.append({
                     "source": edge.get("from", edge.get("from_node", "unknown")),
                     "target": edge.get("to", edge.get("to_node", "unknown")),
@@ -1839,20 +1930,33 @@ def get_exploit_graph(scan_id: int):
             
             # Convert ECG edges to graph format
             for edge in ecg_graph.get("edges", []):
+                constraints = edge.get("constraints_satisfied", {})
+                if "all_constraints_satisfied" in constraints:
+                    is_valid = bool(constraints["all_constraints_satisfied"])
+                elif constraints:
+                    is_valid = all(bool(v) for v in constraints.values())
+                else:
+                    is_valid = True
+
+                status = "valid" if is_valid else "eliminated"
                 edge_data = {
                     "source": edge.get("from", edge.get("from_node", "unknown")),
                     "target": edge.get("to", edge.get("to_node", "unknown")),
-                    "status": "valid" if edge.get("constraints_satisfied", {}).get("all_constraints_satisfied", False) else "eliminated",
+                    "status": status,
                     "data": edge
                 }
                 
-                if edge_data["status"] == "eliminated":
-                    # Add constraint failure details
-                    constraints = edge.get("constraints_satisfied", {})
+                if status == "eliminated":
+                    # Add constraint failure details (supporting both camelCase and snake_case for UI tooltip)
+                    df_valid = bool(constraints.get("data_flow", constraints.get("data_flow_valid", constraints.get("dataFlow", False))))
+                    eo_valid = bool(constraints.get("execution_order", constraints.get("execution_order_valid", constraints.get("executionOrder", False))))
+                    pr_valid = bool(constraints.get("privilege", constraints.get("privilege_valid", False)))
                     edge_data["constraint_failed"] = {
-                        "data_flow": constraints.get("data_flow_valid", False),
-                        "execution_order": constraints.get("execution_order_valid", False),
-                        "privilege": constraints.get("privilege_valid", False)
+                        "dataFlow": df_valid,
+                        "data_flow": df_valid,
+                        "executionOrder": eo_valid,
+                        "execution_order": eo_valid,
+                        "privilege": pr_valid
                     }
                     eliminated_edges.append(edge_data)
                 else:
@@ -1872,117 +1976,31 @@ def get_exploit_graph(scan_id: int):
                 "data": dep_vuln
             })
         
-        # If no graph data exists, generate sample data for demonstration
-        if len(stg_nodes) == 0 and len(ecg_nodes) == 0:
-            stg_nodes = [
-                {
-                    "id": "stg_node_1",
-                    "label": "get_user_data()",
-                    "type": "transaction",
-                    "file": "vulnerable_code.py",
-                    "line": 5,
-                    "transaction_type": "db_read",
-                    "data": {"function_name": "get_user_data", "transaction_type": "db_read"}
-                },
-                {
-                    "id": "stg_node_2", 
-                    "label": "update_user_balance()",
-                    "type": "transaction",
-                    "file": "vulnerable_code.py",
-                    "line": 35,
-                    "transaction_type": "db_write",
-                    "data": {"function_name": "update_user_balance", "transaction_type": "db_write"}
-                },
-                {
-                    "id": "stg_node_3",
-                    "label": "run_system_command()",
-                    "type": "transaction", 
-                    "file": "vulnerable_code.py",
-                    "line": 15,
-                    "transaction_type": "system",
-                    "data": {"function_name": "run_system_command", "transaction_type": "system"}
-                }
-            ]
-            
-            stg_edges = [
-                {
-                    "source": "stg_node_1",
-                    "target": "stg_node_2",
-                    "type": "data_flow",
-                    "status": "valid",
-                    "data": {"type": "data_flow", "weight": 1.0}
-                },
-                {
-                    "source": "stg_node_1",
-                    "target": "stg_node_3", 
-                    "type": "execution_flow",
-                    "status": "valid",
-                    "data": {"type": "execution_flow", "weight": 0.8}
-                }
-            ]
-            
-            ecg_nodes = [
-                {
-                    "id": "vuln_1",
-                    "label": "SQL Injection",
-                    "type": "vulnerability",
-                    "severity": "high",
-                    "file": "vulnerable_code.py",
-                    "line": 7,
-                    "stg_mapping": "stg_node_1",
-                    "data": {"vulnerability_type": "SQL Injection", "severity": "high"}
-                },
-                {
-                    "id": "vuln_2",
-                    "label": "Command Injection", 
-                    "type": "vulnerability",
-                    "severity": "critical",
-                    "file": "vulnerable_code.py",
-                    "line": 17,
-                    "stg_mapping": "stg_node_3",
-                    "data": {"vulnerability_type": "Command Injection", "severity": "critical"}
-                },
-                {
-                    "id": "vuln_3",
-                    "label": "XSS",
-                    "type": "vulnerability",
-                    "severity": "medium", 
-                    "file": "vulnerable_code.py",
-                    "line": 12,
-                    "stg_mapping": "stg_node_1",
-                    "data": {"vulnerability_type": "XSS", "severity": "medium"}
-                }
-            ]
-            
-            # Create some eliminated edges to demonstrate constraint analysis
-            eliminated_edges = [
-                {
-                    "source": "vuln_1",
-                    "target": "vuln_2",
-                    "status": "eliminated",
-                    "constraint_failed": {
-                        "data_flow": False,
-                        "execution_order": True,
-                        "privilege": False
-                    },
-                    "data": {"reason": "No direct data flow between SQL injection and command injection"}
-                },
-                {
-                    "source": "vuln_2",
-                    "target": "vuln_3",
-                    "status": "eliminated", 
-                    "constraint_failed": {
-                        "data_flow": False,
-                        "execution_order": False,
-                        "privilege": True
-                    },
-                    "data": {"reason": "Execution order constraint violated"}
-                }
-            ]
-            
-            ecg_edges = []  # No valid chains in this demo
-            
+        # ── Enrich ECG nodes with constraint_analysis from the stored matrix ──────
+        ecg_constraint_matrix = ecg_graph.get("constraint_matrix", {}) if ecg_graph else {}
+        for ecg_node_entry in ecg_nodes:
+            node_id = ecg_node_entry.get("id", "")
+            node_constraints = {
+                k: v for k, v in ecg_constraint_matrix.items()
+                if k.startswith(f"{node_id}->") or k.endswith(f"->{node_id}")
+            }
+            ecg_node_entry["constraint_analysis"] = node_constraints
+
+        # ── Pull exploit chains from the scan model ────────────────────────────
+        exploit_chains = model_data.get("exploit_chains", [])
+        constraint_stats = model_data.get("constraint_satisfaction_stats", {})
+        exploit_chain_score = model_data.get("exploit_chain_score", 0)
+        eliminated_paths_count = model_data.get("eliminated_paths_count", 0)
+
+        # ── Minimal fallback for legacy scans that pre-date the CSAR engine ────
+        is_demo_data = False
+        if len(stg_nodes) == 0 and len(ecg_nodes) == 0 and not exploit_chains:
+            is_demo_data = True
+            # Return an informative empty state rather than fake data
+            app.logger.info(f"Scan {scan_id} has no STG/ECG data (pre-CSAR scan). Returning empty state.")
+
         response = {
+            "is_demo_data": is_demo_data,
             "stg": {
                 "nodes": stg_nodes,
                 "edges": stg_edges
@@ -1992,6 +2010,8 @@ def get_exploit_graph(scan_id: int):
                 "edges": ecg_edges,
                 "eliminated_edges": eliminated_edges
             },
+            "exploit_chains": exploit_chains,
+            "constraint_satisfaction_stats": constraint_stats,
             "statistics": {
                 "stg_nodes_count": len(stg_nodes),
                 "stg_edges_count": len(stg_edges),
@@ -1999,8 +2019,10 @@ def get_exploit_graph(scan_id: int):
                 "ecg_edges_count": len(ecg_edges),
                 "eliminated_edges_count": len(eliminated_edges),
                 "total_vulnerabilities": max(len(model_data.get("vulnerabilities", [])), len(ecg_nodes)),
-                "exploit_chain_score": 0,  # No valid chains
-                "eliminated_paths_count": len(eliminated_edges)
+                "exploit_chain_score": exploit_chain_score,
+                "eliminated_paths_count": eliminated_paths_count,
+                "confirmed_chains": len([c for c in exploit_chains if c.get("feasibility") == "confirmed"]),
+                "total_chains": len(exploit_chains),
             }
         }
         

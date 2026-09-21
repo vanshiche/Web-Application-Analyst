@@ -7,7 +7,7 @@ import {
     Biohazard,
     Settings2,
     Package,
-    AlertTriangle, ChevronRight, Timer,
+    AlertTriangle, ChevronRight, Timer, DollarSign, TrendingUp,
 } from 'lucide-react'
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts'
 import DashboardSidebar from '../components/DashboardSidebar'
@@ -57,6 +57,10 @@ interface ScanPayload {
         statistics: Record<string, any>
         risk_impact: Record<string, any>
     }
+    stg_summary?: { total_nodes: number; total_edges: number }
+    ecg_summary?: { total_nodes: number; total_edges: number }
+    constraint_satisfaction_stats?: Record<string, any>
+    security_debt_analysis?: Record<string, any>
     exploit_chains?: any[]
     eliminated_paths_count?: number
     exploit_chain_score?: number
@@ -249,6 +253,28 @@ export default function SecurityDashboardPage() {
                     </p>
                 </header>
 
+                {/* Financial Security Debt Banner */}
+                {scan.security_debt_analysis?.executive_summary && (
+                    <div className="glass-card" style={{ padding: '20px 24px', marginBottom: 24, borderLeft: '4px solid #30D158', background: 'linear-gradient(135deg, rgba(48,209,88,0.08) 0%, rgba(10,132,255,0.04) 100%)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                            <div style={{ width: 44, height: 44, borderRadius: 10, background: 'rgba(48,209,88,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                <DollarSign size={24} color="#30D158" />
+                            </div>
+                            <div>
+                                <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', color: '#30D158', textTransform: 'uppercase' }}>FINANCIAL SECURITY DEBT PORTFOLIO & ROI</div>
+                                <div style={{ fontSize: 20, fontWeight: 900, color: '#fff', marginTop: 2 }}>
+                                    {scan.security_debt_analysis.executive_summary.current_security_debt} <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-tertiary)' }}>Principal Debt</span>
+                                    <span style={{ margin: '0 12px', color: 'var(--border-strong)' }}>|</span>
+                                    <span style={{ color: '#FF9F0A' }}>{scan.security_debt_analysis.executive_summary.daily_risk_accumulation}/day</span> <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-tertiary)' }}>Daily Interest Rate</span>
+                                </div>
+                            </div>
+                        </div>
+                        <Link to={`/dashboard/${scanId}/security-debt`} style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, background: '#30D158', color: '#000', fontWeight: 700, fontSize: 13 }}>
+                            View ROI Engine <ChevronRight size={16} />
+                        </Link>
+                    </div>
+                )}
+
                 {/* Top metrics */}
                 <div id="top" style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 14, marginBottom: 28 }}>
                     {[
@@ -428,19 +454,19 @@ export default function SecurityDashboardPage() {
                             <ExploitChainVisualization
                                 chains={scan?.exploit_chains || scan?.exploit_chain_analysis?.exploit_chains || []}
                                 statistics={{
-                                    total_chains: scan?.exploit_chains?.length || 0,
-                                    confirmed_chains: scan?.exploit_chains?.filter((c: any) => c.feasibility === 'confirmed')?.length || 0,
-                                    eliminated_paths: scan?.eliminated_paths_count || 0,
-                                    elimination_rate: (scan?.eliminated_paths_count || 0) > 0 ? 1.0 : 0,
-                                    constraint_satisfaction_rate: scan?.ecg_graph?.statistics?.constraint_satisfaction_rate || 0,
+                                    total_chains: scan?.exploit_chains?.length || scan?.exploit_chain_analysis?.statistics?.total_chains || 0,
+                                    confirmed_chains: scan?.exploit_chains?.filter((c: any) => c.feasibility === 'confirmed')?.length || scan?.exploit_chain_analysis?.statistics?.confirmed_chains || 0,
+                                    eliminated_paths: scan?.eliminated_paths_count || scan?.exploit_chain_analysis?.statistics?.eliminated_paths || scan?.constraint_satisfaction_stats?.eliminated_paths_count || 0,
+                                    elimination_rate: (scan?.eliminated_paths_count || scan?.exploit_chain_analysis?.statistics?.eliminated_paths || 0) > 0 ? 1.0 : 0,
+                                    constraint_satisfaction_rate: scan?.constraint_satisfaction_stats?.elimination_rate ?? scan?.exploit_chain_analysis?.statistics?.elimination_rate ?? scan?.ecg_graph?.statistics?.constraint_satisfaction_rate ?? 0,
                                     total_vulnerabilities: scan?.vulnerabilities?.length || 0,
-                                    stg_nodes: scan?.stg_graph?.summary?.total_nodes || 0,
-                                    data_flow_constraints_satisfied: scan?.ecg_graph?.statistics?.data_flow_constraints_satisfied || 0,
-                                    data_flow_constraints_total: scan?.ecg_graph?.statistics?.data_flow_constraints_total || 0,
-                                    execution_order_constraints_satisfied: scan?.ecg_graph?.statistics?.execution_order_constraints_satisfied || 0,
-                                    execution_order_constraints_total: scan?.ecg_graph?.statistics?.execution_order_constraints_total || 0,
-                                    privilege_constraints_satisfied: scan?.ecg_graph?.statistics?.privilege_constraints_satisfied || 0,
-                                    privilege_constraints_total: scan?.ecg_graph?.statistics?.privilege_constraints_total || 0
+                                    stg_nodes: scan?.stg_summary?.total_nodes || scan?.stg_graph?.summary?.total_nodes || scan?.exploit_chain_analysis?.statistics?.stg_nodes || 0,
+                                    data_flow_constraints_satisfied: scan?.constraint_satisfaction_stats?.data_flow_constraints_satisfied ?? scan?.exploit_chain_analysis?.statistics?.data_flow_constraints_satisfied ?? scan?.ecg_graph?.statistics?.data_flow_constraints_satisfied ?? 0,
+                                    data_flow_constraints_total: scan?.constraint_satisfaction_stats?.data_flow_constraints_total ?? scan?.exploit_chain_analysis?.statistics?.data_flow_constraints_total ?? scan?.ecg_graph?.statistics?.data_flow_constraints_total ?? 0,
+                                    execution_order_constraints_satisfied: scan?.constraint_satisfaction_stats?.execution_order_constraints_satisfied ?? scan?.exploit_chain_analysis?.statistics?.execution_order_constraints_satisfied ?? scan?.ecg_graph?.statistics?.execution_order_constraints_satisfied ?? 0,
+                                    execution_order_constraints_total: scan?.constraint_satisfaction_stats?.execution_order_constraints_total ?? scan?.exploit_chain_analysis?.statistics?.execution_order_constraints_total ?? scan?.ecg_graph?.statistics?.execution_order_constraints_total ?? 0,
+                                    privilege_constraints_satisfied: scan?.constraint_satisfaction_stats?.privilege_constraints_satisfied ?? scan?.exploit_chain_analysis?.statistics?.privilege_constraints_satisfied ?? scan?.ecg_graph?.statistics?.privilege_constraints_satisfied ?? 0,
+                                    privilege_constraints_total: scan?.constraint_satisfaction_stats?.privilege_constraints_total ?? scan?.exploit_chain_analysis?.statistics?.privilege_constraints_total ?? scan?.ecg_graph?.statistics?.privilege_constraints_total ?? 0
                                 }}
                                 onChainSelect={(chain) => {
                                     console.log('Selected exploit chain:', chain)

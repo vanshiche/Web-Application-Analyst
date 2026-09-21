@@ -118,8 +118,8 @@ const ECGraph: React.FC<ECGraphProps> = ({
       id: node.id,
       type: 'ecgNode',
       position: {
-        x: (index % 3) * 250 + 50,
-        y: Math.floor(index / 3) * 200 + 50,
+        x: (index % 5) * 320 + 40,
+        y: Math.floor(index / 5) * 180 + 40,
       },
       data: {
         label: node.label,
@@ -210,7 +210,7 @@ const ECGraph: React.FC<ECGraphProps> = ({
   }, []);
 
   return (
-    <div style={{ width: '100%', height: '600px', backgroundColor: '#F9FAFB', position: 'relative' }}>
+    <div style={{ width: '100%', height: '100%', backgroundColor: '#F9FAFB', position: 'relative' }}>
       <GraphLegend />
       <ReactFlow
         nodes={reactFlowNodes}
@@ -226,6 +226,7 @@ const ECGraph: React.FC<ECGraphProps> = ({
         onEdgeClick={onEdgeClickHandler}
         nodeTypes={nodeTypes}
         fitView
+        fitViewOptions={{ padding: 0.2, minZoom: 0.4, maxZoom: 1.2 }}
         attributionPosition="bottom-left"
       >
         <Background color="#9CA3AF" gap={16} />

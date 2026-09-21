@@ -122,6 +122,12 @@ class ApplicationModel:
     constraint_satisfaction_stats: Dict[str, Any] = field(default_factory=dict)
     exploit_chain_score: int = 0  # Risk score from exploit chains
     
+    # === Security Debt & ROI Analysis ===
+    security_debt_analysis: Dict[str, Any] = field(default_factory=dict)
+
+    # === Dual-AI Remediation Analysis (Ollama + Groq + AST) ===
+    dual_ai_remediation_analysis: Dict[str, Any] = field(default_factory=dict)
+    
     # Phase 4: non-persisted pipeline metadata (JSON-serializable values only)
     runtime_extras: Dict[str, Any] = field(default_factory=dict)
 

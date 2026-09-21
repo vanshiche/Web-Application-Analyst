@@ -119,6 +119,20 @@ def _query_pack_name_for_language(lang: str) -> Optional[str]:
     return None
 
 
+def _has_local_pack(lang: str) -> bool:
+    """Check whether a query pack for this language is already present in local cache."""
+    pack = _query_pack_name_for_language(lang)
+    if not pack:
+        return False
+    packages_dir = Path.home() / ".codeql" / "packages"
+    target = packages_dir.joinpath(*pack.split("/"))
+    if target.is_dir():
+        for child in target.iterdir():
+            if child.is_dir() and (child / "qlpack.yml").is_file():
+                return True
+    return False
+
+
 def _ensure_query_pack(codeql_exe: str, lang: str) -> Optional[str]:
     """
     Ensure the CodeQL query pack is installed. The CLI zip often ships without
@@ -126,8 +140,11 @@ def _ensure_query_pack(codeql_exe: str, lang: str) -> Optional[str]:
     Packs are cached under ~/.codeql/packages after `codeql pack download`.
 
     Set SAST_CODEQL_SKIP_PACK_DOWNLOAD=1 to skip (offline installs where packs are pre-fetched).
+    If a local pack is already installed, skip downloading to prevent network aborts.
     """
     if os.environ.get("SAST_CODEQL_SKIP_PACK_DOWNLOAD", "").strip().lower() in ("1", "true", "yes"):
+        return None
+    if _has_local_pack(lang):
         return None
     pack = _query_pack_name_for_language(lang)
     if not pack:
@@ -142,8 +159,12 @@ def _ensure_query_pack(codeql_exe: str, lang: str) -> Optional[str]:
             text=True,
         )
     except Exception as e:
+        if _has_local_pack(lang):
+            return None
         return f"codeql pack download failed: {e}"
     if cp.returncode != 0:
+        if _has_local_pack(lang):
+            return None
         err = (cp.stderr or cp.stdout or "").strip()
         return f"codeql pack download ({pack}): {err[:400]}"
     return None

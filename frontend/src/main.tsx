@@ -13,6 +13,8 @@ import ReportsPage from './pages/ReportsPage'
 import ScanHistoryPage from './pages/ScanHistoryPage'
 import TelemetryPage from './pages/TelemetryPage'
 import ExploitGraphPage from './pages/exploit-graph'
+import SecurityDebtPage from './pages/SecurityDebtPage'
+import DualAIRemediationPage from './pages/DualAIRemediationPage'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -22,6 +24,8 @@ createRoot(document.getElementById('root')!).render(
         <Route path="/scan-history" element={<ScanHistoryPage />} />
         <Route path="/telemetry" element={<TelemetryPage />} />
         <Route path="/scan" element={<ScanConfigPage />} />
+        <Route path="/dashboard/:scanId/security-debt" element={<SecurityDebtPage />} />
+        <Route path="/dashboard/:scanId/dual-ai-remediation" element={<DualAIRemediationPage />} />
         <Route path="/dashboard/:scanId/vulnerabilities" element={<VulnerabilitiesPage />} />
         <Route path="/dashboard/:scanId/process-graph" element={<ProcessGraphPage />} />
         <Route path="/dashboard/:scanId/malicious" element={<MaliciousAnalysisPage />} />

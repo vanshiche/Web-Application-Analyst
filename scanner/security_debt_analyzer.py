@@ -56,6 +56,9 @@ class SecurityDebtAnalyzer:
         }
         
         self.compliance_frameworks = {
+            "DPDP Act (India)": {"fine_multiplier": 5.0, "trigger_severity": "Medium"},
+            "RBI Guidelines": {"fine_multiplier": 3.5, "trigger_severity": "High"},
+            "CERT-In": {"fine_multiplier": 2.5, "trigger_severity": "Medium"},
             "GDPR": {"fine_multiplier": 4.0, "trigger_severity": "Medium"},
             "HIPAA": {"fine_multiplier": 3.5, "trigger_severity": "Medium"},
             "PCI-DSS": {"fine_multiplier": 2.5, "trigger_severity": "High"},
@@ -263,8 +266,8 @@ class SecurityDebtAnalyzer:
                                      timeframe_days: int = 365) -> Dict[str, Any]:
         """Generate comprehensive security debt report"""
         
-        # Project debt growth
-        projected_debt = portfolio.total_debt * (1 + portfolio.daily_interest/100) ** timeframe_days
+        # Project debt growth (linear daily accumulation over timeframe)
+        projected_debt = portfolio.total_debt + (portfolio.daily_interest * timeframe_days)
         debt_growth = projected_debt - portfolio.total_debt
         
         # Calculate industry comparison
@@ -300,8 +303,8 @@ class SecurityDebtAnalyzer:
                 ]
             },
             "financial_projections": {
-                "30_day_projection": f"${portfolio.total_debt * (1 + portfolio.daily_interest/100) ** 30:,.0f}",
-                "90_day_projection": f"${portfolio.total_debt * (1 + portfolio.daily_interest/100) ** 90:,.0f}",
+                "30_day_projection": f"${portfolio.total_debt + (portfolio.daily_interest * 30):,.0f}",
+                "90_day_projection": f"${portfolio.total_debt + (portfolio.daily_interest * 90):,.0f}",
                 "1_year_projection": f"${projected_debt:,.0f}",
                 "total_annual_risk": f"${portfolio.daily_interest * 365:,.0f}"
             },

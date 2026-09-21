@@ -133,8 +133,8 @@ const STGGraph: React.FC<STGGraphProps> = ({ nodes, edges, onNodeClick, onEdgeCl
       id: node.id,
       type: 'stgNode',
       position: {
-        x: (index % 3) * 250 + 50,
-        y: Math.floor(index / 3) * 150 + 50,
+        x: (index % 5) * 320 + 40,
+        y: Math.floor(index / 5) * 160 + 40,
       },
       data: {
         label: node.label,
@@ -182,7 +182,7 @@ const STGGraph: React.FC<STGGraphProps> = ({ nodes, edges, onNodeClick, onEdgeCl
   }, [onEdgeClick]);
 
   return (
-    <div style={{ width: '100%', height: '600px', backgroundColor: '#F9FAFB' }}>
+    <div style={{ width: '100%', height: '100%', backgroundColor: '#F9FAFB' }}>
       <ReactFlow
         nodes={reactFlowNodes}
         edges={reactFlowEdges}
@@ -193,6 +193,7 @@ const STGGraph: React.FC<STGGraphProps> = ({ nodes, edges, onNodeClick, onEdgeCl
         onEdgeClick={onEdgeClickHandler}
         nodeTypes={nodeTypes}
         fitView
+        fitViewOptions={{ padding: 0.2, minZoom: 0.4, maxZoom: 1.2 }}
         attributionPosition="bottom-left"
       >
         <Controls />

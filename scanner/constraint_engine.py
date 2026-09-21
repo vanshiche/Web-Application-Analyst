@@ -328,14 +328,55 @@ class ConstraintEngine:
         
         return any(entry_type in vuln_type for entry_type in entry_types)
     
+    def _find_closest_stg_node(self, file: str, line: int) -> str:
+        """
+        Find the STG node whose location is closest to the given vulnerability.
+        Matches first by file (normalized basename), then by smallest line distance.
+        Falls back to any node if no file match, or to a synthetic ID if STG is empty.
+        """
+        # Normalize for comparison: use the basename to tolerate absolute vs. relative paths
+        def _basename(p: str) -> str:
+            return p.replace("\\", "/").rsplit("/", 1)[-1] if p else ""
+
+        vuln_base = _basename(file)
+
+        best_id: str | None = None
+        best_dist = float("inf")
+        fallback_id: str | None = None
+
+        for node_id, node in self.stg_nodes.items():
+            node_base = _basename(getattr(node, "file", ""))
+
+            # Keep a global fallback (any node) in case no file matches
+            if fallback_id is None:
+                fallback_id = node_id
+
+            # File match (exact basename or substring)
+            if vuln_base and node_base and (vuln_base == node_base
+                                             or vuln_base in node_base
+                                             or node_base in vuln_base):
+                dist = abs(getattr(node, "line", 0) - line)
+                if dist < best_dist:
+                    best_dist = dist
+                    best_id = node_id
+
+        if best_id is not None:
+            return best_id
+        if fallback_id is not None:
+            return fallback_id
+        # STG is completely empty — return a synthetic id (safe, no path will exist)
+        return f"stg_empty_{abs(hash(file + str(line))) % 100000}"
+
     def create_vulnerability_nodes(self, vulnerabilities: List[VulnerabilityFinding]) -> List[VulnerabilityNode]:
-        """Map vulnerabilities to STG nodes"""
+        """Map vulnerabilities to the nearest real STG nodes by file+line proximity."""
         vuln_nodes = []
-        
+
         for i, vuln in enumerate(vulnerabilities):
-            # Find corresponding STG node (simplified for this example)
-            stg_node_id = f"stg_node_{i}"
-            
+            # Resolve to a real STG node (not a synthetic placeholder)
+            stg_node_id = self._find_closest_stg_node(
+                getattr(vuln, "file", ""), getattr(vuln, "line", 0)
+            )
+
             node = VulnerabilityNode(
                 id=f"vuln_{i}",
                 stg_node_id=stg_node_id,
@@ -343,10 +384,10 @@ class ConstraintEngine:
                 entry_point=self._is_entry_point(vuln, None),
                 sink_type=self._infer_sink_type(vuln, None),
                 privilege_level=self._infer_privilege_level(vuln, None),
-                tainted_inputs=['user_input'] if self._is_entry_point(vuln, None) else []
+                tainted_inputs=["user_input"] if self._is_entry_point(vuln, None) else []
             )
             vuln_nodes.append(node)
-        
+
         return vuln_nodes
     
     def evaluate_constraints(self, from_node: VulnerabilityNode,

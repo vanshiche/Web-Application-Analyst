@@ -25,4 +25,5 @@ dist/
 # Project-specific output/temp files
 output/
 benchmarks/
+scratch/
 *.log

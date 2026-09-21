@@ -292,7 +292,11 @@ class CSAREngine:
         entry_nodes = [node.id for node in self.ecg_graph.nodes if node.entry_point]
         
         if not entry_nodes:
-            return CSARResult()
+            elim_paths = getattr(self.ecg_graph, "eliminated_paths", 0) if hasattr(self.ecg_graph, "eliminated_paths") else (self.ecg_graph.get("eliminated_paths", 0) if isinstance(self.ecg_graph, dict) else 0)
+            return CSARResult(
+                eliminated_paths_count=elim_paths,
+                traversal_statistics={"elimination_rate": 1.0 if elim_paths > 0 else 0}
+            )
         
         # Find chains from each entry point
         for entry_node in entry_nodes:

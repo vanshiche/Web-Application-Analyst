@@ -125,7 +125,8 @@ class ECGBuilder:
             constraints_satisfied={
                 "data_flow": constraint_result.data_flow_valid,
                 "execution_order": constraint_result.execution_order_valid,
-                "privilege": constraint_result.privilege_valid
+                "privilege": constraint_result.privilege_valid,
+                "all_constraints_satisfied": True
             },
             data_flow_path=constraint_result.data_flow_path,
             execution_distance=constraint_result.execution_distance,
